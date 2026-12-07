@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dynamic Code Conversion Engine</title>
+<style>
+:root{--bg:#e9edf2;--card:#fff;--ink:#121a2b;--mute:#58657a;--line:#cfd7e2;--acc:#2447d6;--accink:#fff;--bad:#b3261e;--ledoff:#dde3ec;--ledon:#f0a500;--ledring:#b97f00;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c111f;--card:#151c30;--ink:#e8edf8;--mute:#98a6c0;--line:#27324d;--acc:#8aa4ff;--accink:#0c111f;--bad:#ff8f86;--ledoff:#222c46;--ledon:#ffc233;--ledring:#ffd66e}}
+:root[data-theme="dark"]{--bg:#0c111f;--card:#151c30;--ink:#e8edf8;--mute:#98a6c0;--line:#27324d;--acc:#8aa4ff;--accink:#0c111f;--bad:#ff8f86;--ledoff:#222c46;--ledon:#ffc233;--ledring:#ffd66e}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:28px 18px 40px}
+h1{font-size:1.55rem;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}
+.sub{margin:0 0 22px;color:var(--mute);max-width:46ch}
+.panel,.result{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.panel{margin-bottom:14px}
+label{display:block;font-weight:600;font-size:.92rem;margin:0 0 6px}
+.row{display:flex;gap:10px;align-items:stretch;margin-bottom:16px}
+select,input{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+select{flex:1;min-width:0}
+input{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.1rem;letter-spacing:.04em}
+select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.mode{flex:none;display:flex;align-items:center;padding:0 12px;border-radius:10px;border:1px dashed var(--line);font:600 .95rem ui-monospace,Menlo,Consolas,monospace;color:var(--mute);white-space:nowrap}
+.err{margin:10px 0 0;color:var(--bad);font-size:.92rem}
+.rlabel{color:var(--mute);font-size:.92rem;margin-bottom:2px}
+.big{font:700 2rem/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;margin:0 0 18px;min-height:2.4rem}
+.big.idle{color:var(--mute);font-weight:500;font-size:1.05rem;font-family:inherit}
+.leds{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-bottom:6px}
+.bit{text-align:center;font:.72rem ui-monospace,Menlo,Consolas,monospace;color:var(--mute)}
+.led{width:100%;max-width:34px;aspect-ratio:1;border-radius:50%;margin:0 auto 4px;background:var(--ledoff);border:2px solid var(--line);transition:background .12s,box-shadow .12s}
+.led.on{background:var(--ledon);border-color:var(--ledring);box-shadow:0 0 12px var(--ledon)}
+.cap{margin:10px 0 0;color:var(--mute);font-size:.85rem}
+.note{margin:12px 0 0;font-size:.95rem}
+@media (prefers-reduced-motion:reduce){.led{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Dynamic Code Conversion Engine</h1>
+  <p class="sub">Choose a conversion, type a number, and the result appears immediately. It follows the Verilog design: 8-bit data and a 4-bit mode select.</p>
+
+  <section class="panel">
+    <label for="mode">Conversion</label>
+    <div class="row">
+      <select id="mode"></select>
+      <output class="mode" id="modebits" title="Mode select value"></output>
+    </div>
+    <label for="num" id="numlabel">Input</label>
+    <input id="num" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text">
+    <p class="err" id="err" role="alert" hidden></p>
+  </section>
+
+  <section class="result" aria-live="polite">
+    <div class="rlabel" id="rlabel">Result</div>
+    <div class="big idle" id="out">Enter a number to see the result.</div>
+    <div class="leds" id="leds"></div>
+    <p class="cap">The lights show the 8-bit output byte, left bit first, as the board would display it.</p>
+    <p class="note" id="note" hidden></p>
+  </section>
+</main>
+
+<script>
+const bin8 = n => n.toString(2).padStart(8, "0");
+const grp = s => s.replace(/(.{4})(?=.)/g, "$1 ");
+const bcd = n => ((Math.floor(n / 10)) << 4) | (n % 10);
+const M = [
+  {n:"Binary → Gray", base:2, hint:"Binary number, up to 8 bits", ph:"00101101",
+   f:v => ({byte:v ^ (v >> 1), label:"Gray code", note:"The input is " + v + " in decimal."})},
+  {n:"Gray → Binary", base:2, hint:"Gray code, up to 8 bits", ph:"00111011",
+   f:v => {let b = v, t = v >> 1; while (t) {b ^= t; t >>= 1;} return {byte:b, label:"Binary", note:"The result is " + b + " in decimal."};}},
+  {n:"Binary → Excess-3", base:2, hint:"Binary number from 0 to 99 (two decimal digits)", ph:"00101101",
+   f:v => v > 99 ? {err:"This conversion works on two decimal digits. Enter a value of 99 (01100011) or less."}
+     : {byte:bcd(v) + 0x33, label:"Excess-3 code", note:"Digits " + Math.floor(v/10) + " and " + (v%10) + " become " + (Math.floor(v/10)+3) + " and " + (v%10+3) + "."}},
+  {n:"Excess-3 → Binary", base:2, hint:"Excess-3 code, two 4-bit digits", ph:"01111000",
+   f:v => {const h = v >> 4, l = v & 15;
+     if (h < 3 || h > 12 || l < 3 || l > 12) return {err:"Each 4-bit group must be between 0011 and 1100."};
+     const d = (h-3)*10 + (l-3); return {byte:d, label:"Binary", note:"The result is " + d + " in decimal."};}},
+  {n:"Binary → Hexadecimal", base:2, hint:"Binary number, up to 8 bits", ph:"10100101",
+   f:v => ({byte:v, text:"0x" + v.toString(16).toUpperCase().padStart(2,"0"), label:"Hexadecimal", note:"The input is " + v + " in decimal."})},
+  {n:"Hexadecimal → Binary", base:16, hint:"Hexadecimal, up to 2 digits", ph:"A5",
+   f:v => ({byte:v, label:"Binary", note:"The input is " + v + " in decimal."})},
+  {n:"Binary → BCD", base:2, hint:"Binary number from 0 to 99", ph:"00101101",
+   f:v => v > 99 ? {err:"BCD here holds two decimal digits. Enter a value of 99 (01100011) or less."}
+     : {byte:bcd(v), label:"BCD", note:"Decimal " + v + " is stored as two digits, one per 4 bits."}},
+  {n:"BCD → Binary", base:2, hint:"BCD, two 4-bit digits", ph:"01000101",
+   f:v => {const h = v >> 4, l = v & 15;
+     if (h > 9 || l > 9) return {err:"Each 4-bit group must be between 0000 and 1001."};
+     const d = h*10 + l; return {byte:d, label:"Binary", note:"The result is " + d + " in decimal."};}},
+  {n:"Binary → Octal", base:2, hint:"Binary number, up to 8 bits", ph:"11111111",
+   f:v => ({byte:v, text:v.toString(8).padStart(3,"0"), label:"Octal", note:"The input is " + v + " in decimal."})},
+  {n:"Octal → Binary", base:8, hint:"Octal, up to 3 digits (largest is 377)", ph:"377",
+   f:v => ({byte:v, label:"Binary", note:"The input is " + v + " in decimal."})}
+];
+const BASE = {2:{re:/^[01]+$/, max:8, bad:"Use only the digits 0 and 1 (up to 8 bits)."},
+              16:{re:/^[0-9a-fA-F]+$/, max:2, bad:"Use hexadecimal digits 0 to 9 and A to F (up to 2 digits)."},
+              8:{re:/^[0-7]+$/, max:3, bad:"Use octal digits 0 to 7 (up to 3 digits, largest 377)."}};
+const $ = id => document.getElementById(id);
+const sel = $("mode"), inp = $("num"), leds = $("leds");
+M.forEach((m, i) => { const o = document.createElement("option"); o.value = i; o.textContent = i + ": " + m.n; sel.appendChild(o); });
+for (let i = 7; i >= 0; i--) { const d = document.createElement("div"); d.innerHTML = '<div class="led"></div><div class="bit">b' + i + '</div>'; leds.appendChild(d); }
+const lamps = leds.querySelectorAll(".led");
+
+function setLeds(byte) { for (let i = 0; i < 8; i++) lamps[i].classList.toggle("on", byte !== null && ((byte >> (7 - i)) & 1) === 1); }
+function idle(msg) { const o = $("out"); o.className = "big idle"; o.textContent = msg; $("rlabel").textContent = "Result"; $("note").hidden = true; setLeds(null); }
+function fail(msg) { $("err").hidden = false; $("err").textContent = msg; idle("No result yet."); }
+
+function update() {
+  const i = +sel.value, m = M[i], b = BASE[m.base];
+  $("modebits").textContent = "mode " + i.toString(2).padStart(4, "0");
+  $("numlabel").textContent = "Input: " + m.hint;
+  inp.placeholder = "e.g. " + m.ph;
+  $("err").hidden = true;
+  const s = inp.value.replace(/\s/g, "");
+  if (!s) return idle("Enter a number to see the result.");
+  if (!b.re.test(s) || s.length > b.max) return fail(b.bad);
+  const v = parseInt(s, m.base);
+  if (v > 255) return fail(b.bad);
+  const r = m.f(v);
+  if (r.err) return fail(r.err);
+  const o = $("out"); o.className = "big"; o.textContent = r.text || grp(bin8(r.byte));
+  $("rlabel").textContent = r.label;
+  $("note").hidden = false; $("note").textContent = r.note;
+  setLeds(r.byte);
+}
+sel.addEventListener("change", update);
+inp.addEventListener("input", update);
+update();
+</script>
+</body>
+</html>
